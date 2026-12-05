@@ -1,1 +1,265 @@
 
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>HELL FIRE ESP - Tactical Map Academy</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101014;color:white;font-family:Arial,sans-serif}
+header{background:#190b0d;padding:20px;text-align:center;border-bottom:2px solid #e32636}
+header h1{color:#ff303e;margin:0;font-size:23px}
+header p{color:#bbb;font-size:12px}
+main{padding:14px;max-width:1000px;margin:auto}
+h3{color:#ff4757}
+button,.upload{background:#25252d;color:white;border:1px solid #555;padding:11px;border-radius:7px;margin:3px;cursor:pointer}
+button.active{background:#c51f30;border-color:#ff4757}
+.maps{display:grid;grid-template-columns:repeat(3,1fr);gap:6px}
+.tools{display:flex;flex-wrap:wrap;gap:5px;margin:12px 0}
+.tools button{flex:1}
+#board{width:100%;height:400px;background:#20232b;border:2px solid #c51f30;border-radius:9px;touch-action:none}
+input,textarea{background:#202027;color:white;border:1px solid #555;padding:12px;border-radius:7px;width:100%;margin:6px 0}
+textarea{height:85px}
+.panel{background:#19191f;padding:13px;border-radius:9px;margin:12px 0}
+.small{font-size:12px;color:#aaa}
+</style>
+</head>
+<body>
+<header>
+<h1>HELL FIRE ESP</h1>
+<p>TACTICAL MAP ACADEMY | BATTLE ROYALE</p>
+</header>
+<main>
+<div class="panel">
+<h3>SELECT TOURNAMENT MAP</h3>
+<div class="maps" id="maps"></div>
+</div>
+
+<div class="panel">
+<h3 id="mapTitle">BERMUDA</h3>
+<p class="small">Upload your tournament map image to start planning.</p>
+<label class="upload">
+UPLOAD MAP IMAGE
+<input type="file" id="upload" accept="image/*">
+</label>
+</div>
+
+<div class="panel">
+<h3>TACTICAL TOOLS</h3>
+<div class="tools">
+<button id="draw" class="active">Draw Route</button>
+<button id="mark">Add Marker</button>
+<button id="erase">Erase</button>
+<button id="move">View</button>
+</div>
+<div class="tools">
+<button onclick="setColor('#ff303e')">Red Route</button>
+<button onclick="setColor('#20d9ff')">Blue Route</button>
+<button onclick="setColor('#39e66b')">Green Route</button>
+<button onclick="clearBoard()">Clear Map</button>
+</div>
+<canvas id="board"></canvas>
+<p class="small">Select Draw Route to draw with your finger. Select Add Marker to mark locations.</p>
+</div>
+
+<div class="panel">
+<h3>TEAM STRATEGY NOTES</h3>
+<textarea id="notes" placeholder="Write rotation plans, drop locations, zone strategy, team positions..."></textarea>
+<button onclick="saveData()">SAVE STRATEGY</button>
+<button onclick="exportMap()">EXPORT MAP PNG</button>
+<p id="status" class="small">Ready to plan.</p>
+</div>
+</main>
+
+<script>
+const names=["BERMUDA","PURGATORY","KALAHARI","ALPINE","NEX TERRA","SOLARA"];
+let current=0,tool="draw",color="#ff303e";
+let image=null,items=[];
+const canvas=document.getElementById("board");
+const ctx=canvas.getContext("2d");
+const maps=document.getElementById("maps");
+
+names.forEach((name,i)=>{
+ let b=document.createElement("button");
+ b.textContent=name;
+ b.onclick=()=>switchMap(i);
+ maps.appendChild(b);
+});
+
+function resize(){
+ const r=canvas.getBoundingClientRect();
+ const d=window.devicePixelRatio||1;
+ canvas.width=r.width*d;
+ canvas.height=r.height*d;
+ ctx.setTransform(d,0,0,d,0,0);
+ render();
+}
+window.addEventListener("resize",resize);
+
+function switchMap(i){
+ saveData();
+ current=i;
+ image=null;
+ items=[];
+ document.getElementById("notes").value="";
+ document.getElementById("mapTitle").textContent=names[i];
+ loadData();
+ updateButtons();
+ render();
+}
+
+function updateButtons(){
+ [...maps.children].forEach((b,i)=>{
+ b.classList.toggle("active",i===current);
+ });
+}
+
+function render(){
+ const w=canvas.clientWidth,h=canvas.clientHeight;
+ ctx.clearRect(0,0,w,h);
+ ctx.fillStyle="#20232b";
+ ctx.fillRect(0,0,w,h);
+
+ if(image){
+  const scale=Math.min(w/image.width,h/image.height);
+  const iw=image.width*scale,ih=image.height*scale;
+  ctx.drawImage(image,(w-iw)/2,(h-ih)/2,iw,ih);
+ }
+
+ items.forEach(item=>{
+  if(item.type==="line"){
+   ctx.strokeStyle=item.color;
+   ctx.lineWidth=4;
+   ctx.lineCap="round";
+   ctx.beginPath();
+   item.points.forEach((p,i)=>{
+    if(i===0)ctx.moveTo(p.x*w,p.y*h);
+    else ctx.lineTo(p.x*w,p.y*h);
+   });
+   ctx.stroke();
+  }
+  if(item.type==="marker"){
+   ctx.fillStyle=item.color;
+   ctx.beginPath();
+   ctx.arc(item.x*w,item.y*h,8,0,Math.PI*2);
+   ctx.fill();
+   ctx.strokeStyle="white";
+   ctx.lineWidth=2;
+   ctx.stroke();
+  }
+ });
+}
+
+function setTool(t){
+ tool=t;
+ ["draw","mark","erase","move"].forEach(id=>
+ document.getElementById(id).classList.toggle("active",id===t));
+}
+["draw","mark","erase","move"].forEach(id=>{
+ document.getElementById(id).onclick=()=>setTool(id);
+});
+
+function setColor(c){color=c}
+
+let drawing=false,currentLine=null;
+
+function position(e){
+ const r=canvas.getBoundingClientRect();
+ return {x:(e.clientX-r.left)/r.width,y:(e.clientY-r.top)/r.height};
+}
+
+canvas.addEventListener("pointerdown",e=>{
+ const p=position(e);
+ if(tool==="draw"){
+  drawing=true;
+  currentLine={type:"line",color,points:[p]};
+  items.push(currentLine);
+  canvas.setPointerCapture(e.pointerId);
+  render();
+ }
+ else if(tool==="mark"){
+  items.push({type:"marker",x:p.x,y:p.y,color});
+  render();
+  saveData();
+ }
+ else if(tool==="erase"){
+  items.pop();
+  render();
+  saveData();
+ }
+});
+
+canvas.addEventListener("pointermove",e=>{
+ if(!drawing||!currentLine)return;
+ currentLine.points.push(position(e));
+ render();
+});
+
+function stopDrawing(){
+ if(drawing){
+  drawing=false;
+  currentLine=null;
+  saveData();
+ }
+}
+canvas.addEventListener("pointerup",stopDrawing);
+canvas.addEventListener("pointercancel",stopDrawing);
+
+document.getElementById("upload").onchange=e=>{
+ const file=e.target.files[0];
+ if(!file)return;
+ const reader=new FileReader();
+ reader.onload=()=>{
+  image=new Image();
+  image.onload=()=>{
+   localStorage.setItem("hf_image_"+current,reader.result);
+   render();
+  };
+  image.src=reader.result;
+ };
+ reader.readAsDataURL(file);
+};
+
+function saveData(){
+ localStorage.setItem("hf_items_"+current,JSON.stringify(items));
+ localStorage.setItem("hf_notes_"+current,document.getElementById("notes").value);
+ document.getElementById("status").textContent="Strategy saved on this device.";
+}
+
+function loadData(){
+ try{
+  items=JSON.parse(localStorage.getItem("hf_items_"+current)||"[]");
+ }catch(e){items=[]}
+ document.getElementById("notes").value=localStorage.getItem("hf_notes_"+current)||"";
+ const src=localStorage.getItem("hf_image_"+current);
+ if(src){
+  image=new Image();
+  image.onload=render;
+  image.src=src;
+ }
+}
+
+function clearBoard(){
+ if(confirm("Clear all markings on this map?")){
+  items=[];
+  render();
+  saveData();
+ }
+}
+
+function exportMap(){
+ render();
+ const a=document.createElement("a");
+ a.download=names[current]+"-HELL-FIRE.png";
+ a.href=canvas.toDataURL("image/png");
+ a.click();
+}
+
+updateButtons();
+resize();
+loadData();
+</script>
+</body>
+</html>
+
